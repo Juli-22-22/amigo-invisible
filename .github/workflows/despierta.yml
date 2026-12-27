@@ -1,0 +1,26 @@
+name: Mantener despierta la base de datos
+
+on:
+  schedule:
+    - cron: '23 5 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  consulta:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Consultar la base de datos
+        run: |
+          for i in 1 2 3 4 5; do
+            r=$(curl -sS --fail --retry 4 --retry-all-errors --max-time 30 \
+              -H 'Content-Type: application/json' \
+              -H 'apikey: sb_publishable_ivMBga63Nqmw22mPM-MkbA_HoV0ra4F' \
+              -d '{"p_codigo":"despierta"}' \
+              https://czijpntwnmdivsjhfeeb.supabase.co/rest/v1/rpc/ai_personas)
+            echo "$r"
+            echo "$r" | grep -q codigo
+            sleep 2
+          done
