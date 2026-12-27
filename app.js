@@ -70,6 +70,7 @@ async function muestra(s) {
     if (!datos || s.v === 'inicio') await carga();
     if (!token) return muestra({ v: 'inicio' });
     if (s.v === 'editar') return editar();
+    if (s.v === 'sorteo' && datos.admin) return prepararSorteo();
     const p = s.v === 'ficha' && datos.personas.find(x => x.id === s.id);
     return p ? verFicha(p) : inicio();
   } catch (e) { console.error(e); return fallo(s); }
@@ -151,9 +152,57 @@ function inicio() {
     el('section', { class: 'mia' }, el('h2', {}, llena ? 'Tu ficha está rellena' : 'Tu ficha está vacía'),
       el('p', {}, llena ? 'Puedes cambiarla cuando quieras.' : 'Rellénala para que sepan qué regalarte.'),
       el('button', { class: 'boton amarillo', onclick: () => ir({ v: 'editar' }) }, llena ? 'Ver o cambiar mi ficha' : 'Rellenar mi ficha')),
+    datos.sorteo && tarjetaSorteo(),
     el('h2', {}, 'Los demás'), el('p', {}, 'Pulsa un nombre para ver qué le gusta.'),
     el('ul', { class: 'lista' }, otros.map(p => el('li', {}, el('button', { onclick: () => ir({ v: 'ficha', id: p.id }) },
-      el('b', {}, p.nombre), el('span', { class: 'estado' + (rellena(p) ? ' lleno' : '') }, rellena(p) ? 'Ver ficha' : 'Sin rellenar')))))));
+      el('b', {}, p.nombre), el('span', { class: 'estado' + (rellena(p) ? ' lleno' : '') }, rellena(p) ? 'Ver ficha' : 'Sin rellenar'))))),
+    datos.admin && el('div', { class: 'pie' }, el('h2', {}, 'El sorteo'),
+      el('p', {}, datos.sorteo ? `Hecho el ${fecha(datos.sorteo)}. Esto solo lo ves tú.` : 'Todavía no se ha hecho. Esto solo lo ves tú.'),
+      el('button', { class: 'boton claro', onclick: () => ir({ v: 'sorteo' }) }, datos.sorteo ? 'Repetir el sorteo' : 'Preparar el sorteo'))));
+}
+const fecha = f => new Date(f).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' });
+function tarjetaSorteo() {
+  const p = datos.personas.find(x => x.id === datos.me_toca);
+  if (!p) return el('section', { class: 'toca' }, el('h2', {}, 'El sorteo ya está hecho'), el('p', {}, 'Esta vez no participas.'));
+  const caja = el('section', { class: 'toca' });
+  const tapado = () => caja.replaceChildren(el('h2', {}, 'El sorteo ya está hecho'), el('p', {}, 'Mira a quién le regalas cuando no haya nadie delante.'),
+    el('button', { class: 'boton', onclick: () => {
+      caja.replaceChildren(el('h2', { tabindex: '-1' }, 'Le regalas a'), el('p', { class: 'nombre-toca' }, p.nombre),
+        el('div', { class: 'acciones' }, el('button', { class: 'boton', onclick: () => ir({ v: 'ficha', id: p.id }) }, 'Ver su ficha'),
+          el('button', { class: 'boton claro', onclick: tapado }, 'Ocultar')));
+      caja.firstChild.focus();
+    } }, 'Ver a quién le regalo'));
+  tapado(); return caja;
+}
+function prepararSorteo() {
+  const repetir = !!datos.sorteo;
+  const casillas = datos.personas.map(p => el('input', { type: 'checkbox', value: p.id, checked: !repetir || p.participa }));
+  const error = el('p', { class: 'error', role: 'alert' });
+  const caja = el('div', { class: 'acciones' });
+  const ids = () => casillas.filter(c => c.checked).map(c => +c.value);
+  const normal = () => caja.replaceChildren(el('button', { class: 'boton', onclick: () => {
+    if (ids().length < 3) { error.textContent = 'Tienen que participar tres personas como mínimo.'; return; }
+    pregunta();
+  } }, `Hacer el sorteo con ${ids().length} personas`));
+  const pregunta = () => {
+    const si = el('button', { class: 'boton', onclick: async () => {
+      si.disabled = true; si.textContent = 'Sorteando…';
+      try {
+        const r = await rpc('ai_sortear', { p_token: token, p_participantes: ids() });
+        if (r.error) throw new Error(r.error);
+        avisa('Sorteo hecho'); return history.back();
+      } catch (e) { console.error(e); normal(); error.textContent = 'No se ha podido hacer el sorteo. ' + SIN_RED; }
+    } }, repetir ? 'Sí, repetirlo' : 'Sí, hacer el sorteo');
+    caja.replaceChildren(el('p', { class: 'pregunta' }, repetir ? 'El sorteo anterior se borra y a todos les tocará otra persona. ¿Lo repito?' : `Van a participar ${ids().length} personas. ¿Lo hago ya?`),
+      si, el('button', { class: 'boton claro', onclick: normal }, 'Todavía no'));
+    si.focus();
+  };
+  casillas.forEach(c => c.addEventListener('change', () => { error.textContent = ''; normal(); }));
+  normal();
+  pinta(barra(() => history.back()), el('div', { class: 'ancho hoja' }, el('h1', {}, repetir ? 'Repetir el sorteo' : 'Hacer el sorteo'),
+    el('p', {}, 'Quita la marca a quien no participe. Cada uno verá solo a quién le regala él, y tú también verás solo el tuyo.'),
+    el('div', { class: 'casillas' }, datos.personas.map((p, i) => el('label', { class: 'ver' }, casillas[i], el('span', {}, p.nombre), !rellena(p) && el('span', { class: 'estado' }, 'Sin rellenar')))),
+    error, caja));
 }
 function verFicha(p) {
   const f = p.ficha || {};
@@ -204,6 +253,7 @@ function editar() {
 }
 
 // --- arranque: la clave de la familia viaja en el enlace, detrás de la almohadilla ---
+history.scrollRestoration = 'manual';
 codigo = (location.hash.match(/familia=([a-z0-9]+)/i) || [])[1] || lee('codigo');
 if (codigo) guarda('codigo', codigo);
 token = lee('token');
